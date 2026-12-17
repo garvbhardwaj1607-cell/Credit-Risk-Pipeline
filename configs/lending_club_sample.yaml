@@ -1,0 +1,183 @@
+# MECHANICS-ONLY config for the 100k-row head of the file (Oct-Dec 2015). Not a valid out-of-time evaluation.
+# Put the CSV at data/raw/accepted_2007_to_2018Q4.csv (it is gitignored).
+dataset:
+  name: lending_club
+  source_path: data/raw/loans_sample.csv
+  id_column: id
+  csv_multiline: true          # free-text columns can contain newlines inside quotes
+  target:
+    column: loan_status
+    bad_values: ["Charged Off", "Default", "Does not meet the credit policy. Status:Charged Off"]
+    good_values: ["Fully Paid", "Does not meet the credit policy. Status:Fully Paid"]
+    # Anything else (Current, Late, In Grace Period) has no final outcome yet -> silver_unresolved.
+
+  # Typed to double in silver. Numerics NOT in required_numeric may be null: they are median-imputed
+  # on the training split and get a "<col>__missing" indicator.
+  required_numeric: [loan_amnt, term, annual_inc, fico_range_low, fico_range_high]
+  numeric:
+    - loan_amnt
+    - term
+    - annual_inc
+    - dti
+    - emp_length
+    - fico_range_low
+    - fico_range_high
+    - delinq_2yrs
+    - inq_last_6mths
+    - mths_since_last_delinq
+    - mths_since_last_record
+    - open_acc
+    - pub_rec
+    - revol_bal
+    - revol_util
+    - total_acc
+    - collections_12_mths_ex_med
+    - acc_now_delinq
+    - tot_coll_amt
+    - tot_cur_bal
+    - total_rev_hi_lim
+    - acc_open_past_24mths
+    - avg_cur_bal
+    - bc_open_to_buy
+    - bc_util
+    - chargeoff_within_12_mths
+    - delinq_amnt
+    - mo_sin_old_il_acct
+    - mo_sin_old_rev_tl_op
+    - mo_sin_rcnt_rev_tl_op
+    - mo_sin_rcnt_tl
+    - mort_acc
+    - mths_since_recent_bc
+    - mths_since_recent_inq
+    - num_accts_ever_120_pd
+    - num_actv_bc_tl
+    - num_actv_rev_tl
+    - num_bc_sats
+    - num_bc_tl
+    - num_il_tl
+    - num_op_rev_tl
+    - num_rev_accts
+    - num_rev_tl_bal_gt_0
+    - num_sats
+    - num_tl_90g_dpd_24m
+    - num_tl_op_past_12m
+    - pct_tl_nvr_dlq
+    - percent_bc_gt_75
+    - pub_rec_bankruptcies
+    - tax_liens
+    - tot_hi_cred_lim
+    - total_bal_ex_mort
+    - total_bc_limit
+    - total_il_high_credit_limit
+    # Lender-assigned (see lender_assigned below): in silver, excluded from the model by default.
+    - int_rate
+    - installment
+  categorical:
+    - home_ownership
+    - verification_status
+    - purpose
+    - addr_state
+    - initial_list_status
+    - application_type
+    - grade
+    - sub_grade
+  protected: []
+  # Typed columns created by the profile's prepare() and carried through silver (used by features/split).
+  passthrough: [issue_date, earliest_cr_date]
+
+  # Pricing decisions made by Lending Club's own risk model. installment is derived from amount, term
+  # and int_rate, so excluding int_rate alone would not hide it: they are excluded as a group.
+  lender_assigned: [int_rate, installment, grade, sub_grade]
+
+  # Known only AFTER origination (repayment behaviour, collections, hardship, settlement) plus the
+  # target itself. Silver never selects them and feature_columns() raises if one is ever configured.
+  leakage_blocklist:
+    - loan_status
+    - funded_amnt
+    - funded_amnt_inv
+    - out_prncp
+    - out_prncp_inv
+    - total_pymnt
+    - total_pymnt_inv
+    - total_rec_prncp
+    - total_rec_int
+    - total_rec_late_fee
+    - recoveries
+    - collection_recovery_fee
+    - last_pymnt_d
+    - last_pymnt_amnt
+    - next_pymnt_d
+    - last_credit_pull_d
+    - last_fico_range_high
+    - last_fico_range_low
+    - pymnt_plan
+    - debt_settlement_flag
+    - debt_settlement_flag_date
+    - settlement_status
+    - settlement_date
+    - settlement_amount
+    - settlement_percentage
+    - settlement_term
+    - hardship_flag
+    - hardship_type
+    - hardship_reason
+    - hardship_status
+    - deferral_term
+    - hardship_amount
+    - hardship_start_date
+    - hardship_end_date
+    - payment_plan_start_date
+    - hardship_length
+    - hardship_dpd
+    - hardship_loan_status
+    - orig_projected_additional_accrued_interest
+    - hardship_payoff_balance_amount
+    - hardship_last_payment_amount
+
+paths:
+  lake: data/lake_lc_sample
+  artifacts: artifacts_lc_sample
+  mlflow_db: unused           # derived from artifacts in config.py
+  mlflow_artifacts: artifacts_lc_sample/mlartifacts
+
+spark:
+  shuffle_partitions: 8
+
+quality:
+  min_rows: 10000
+  not_null_extra: [issue_date]
+  categorical_not_null: false
+  ranges:                    # column: [min, max, severity]
+    loan_amnt: [500, 40000, error]
+    fico_range_low: [300, 850, error]
+    annual_inc: [0, 10000000, warn]
+    dti: [-1, 100, warn]
+  default_rate_min: 0.05
+  default_rate_max: 0.40
+  max_reject_fraction: 0.02
+
+# Out-of-time split. Loans issued from 2017 on are right-censored (many still open at the data cutoff,
+# so the resolved ones over-represent early outcomes) and are excluded from fitting and evaluation.
+split:
+  method: time
+  time_column: issue_date
+  train_before: "2015-11-01"   # SAMPLE ONLY: the file head spans Oct-Dec 2015
+  valid_before: "2015-12-01"
+  drop_from: "2016-01-01"
+
+model:
+  seed: 42
+  include_lender_assigned: false   # true adds grade/sub_grade/int_rate/installment (mostly re-learns LC's own score)
+  xgboost:
+    n_estimators: 300
+    max_depth: 6
+    learning_rate: 0.08
+    subsample: 0.8
+    colsample_bytree: 0.8
+    num_workers: 2
+
+# Population Stability Index of later periods vs the training population (features and model score).
+drift:
+  warn: 0.10          # 0.10-0.25 moderate shift
+  alert: 0.25         # >= 0.25 significant shift
+  fail_on_alert: false  # true makes the drift task fail the DAG run

@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest
+ruff
+# Airflow is deliberately NOT here: it is heavy, CI does not need it, and 3.0.x fails `airflow dags test`
+# (see README). To run the DAG, install apache-airflow==3.4.1 in a SEPARATE venv (the tested combination).

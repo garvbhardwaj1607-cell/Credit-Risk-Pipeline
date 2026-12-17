@@ -1,0 +1,71 @@
+dataset:
+  name: german_credit
+  source_path: data/raw/german_credit.csv
+  id_column: null            # none in source -> application_id is generated at bronze
+  target:
+    column: credit_risk
+    bad_values: ["0"]            # in this dataset 0 = bad credit risk (default), 1 = good
+    good_values: ["1"]
+  numeric:
+    - duration
+    - amount
+    - installment_rate
+    - present_residence
+    - age
+    - number_credits
+    - people_liable
+  categorical:
+    - status
+    - credit_history
+    - purpose
+    - savings
+    - employment_duration
+    - other_debtors
+    - property
+    - other_installment_plans
+    - housing
+    - job
+    - telephone
+  # Kept in the lake for auditing/fairness analysis but NEVER used as model features.
+  protected:
+    - personal_status_sex
+    - foreign_worker
+
+paths:
+  lake: data/lake
+  artifacts: artifacts
+  mlflow_db: sqlite:///artifacts/mlflow.db
+  mlflow_artifacts: artifacts/mlartifacts
+
+spark:
+  shuffle_partitions: 8
+
+quality:
+  categorical_not_null: true
+  ranges:                    # column: [min, max, severity]
+    age: [18, 100, error]
+    amount: [1, 10000000, error]
+  min_rows: 500
+  default_rate_min: 0.05
+  default_rate_max: 0.60
+  max_reject_fraction: 0.02
+
+split:
+  train_pct: 70          # deterministic hash split on application_id
+  valid_pct: 15          # model selection; the remaining 15% is the untouched test set
+
+model:
+  seed: 42
+  xgboost:
+    n_estimators: 200
+    max_depth: 4
+    learning_rate: 0.05
+    subsample: 0.8
+    colsample_bytree: 0.8
+    num_workers: 1
+
+# Population Stability Index of later periods vs the training population (features and model score).
+drift:
+  warn: 0.10          # 0.10-0.25 moderate shift
+  alert: 0.25         # >= 0.25 significant shift
+  fail_on_alert: false  # true makes the drift task fail the DAG run

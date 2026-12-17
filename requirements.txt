@@ -1,0 +1,6 @@
+pyspark>=4.0
+xgboost>=3.0
+mlflow>=3.0
+pandas>=2.2,<3
+pyarrow
+pyyaml
