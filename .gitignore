@@ -25,3 +25,4 @@ artifacts_lc_2013/
 # Pipeline execution logs
 pipeline_execution.log
 run_lc_2013.log
+lending_club_diagnostics.txt
