@@ -17,3 +17,11 @@ data/raw/accepted*
 data/raw/loans_sample*
 .venv/
 venv/
+
+# Lending Club 2013 generated data and artifacts
+data/lake_lc_2013/
+artifacts_lc_2013/
+
+# Pipeline execution logs
+pipeline_execution.log
+run_lc_2013.log

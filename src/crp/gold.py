@@ -32,9 +32,11 @@ def assign_split(df: DataFrame, cfg: dict[str, Any]) -> DataFrame:
         # Out-of-time: train on the past, validate on the next period, test on the one after.
         # Rows at/after `drop_from` are too recent to have mature outcomes: not used for fitting or metrics.
         t = F.col(sp["time_column"])
-        split = F.when(t.isNull(), F.lit("unassigned")).when(
-            t < F.lit(str(sp["train_before"])).cast("date"), F.lit("train")
-        )
+        split = F.when(t.isNull(), F.lit("unassigned"))
+        if sp.get("train_from"):
+            # Optional: skip the oldest loans (e.g. years when some fields were not collected yet).
+            split = split.when(t < F.lit(str(sp["train_from"])).cast("date"), F.lit("excluded_early"))
+        split = split.when(t < F.lit(str(sp["train_before"])).cast("date"), F.lit("train"))
         split = split.when(t < F.lit(str(sp["valid_before"])).cast("date"), F.lit("valid"))
         if sp.get("drop_from"):
             split = split.when(t >= F.lit(str(sp["drop_from"])).cast("date"), F.lit("unmatured"))

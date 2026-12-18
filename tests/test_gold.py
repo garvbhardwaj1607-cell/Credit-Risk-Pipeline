@@ -118,3 +118,31 @@ def test_real_lending_club_config_has_no_leakage():
         numeric, categorical = feature_columns(cfg)  # raises on any forbidden feature
         assert not block & set(numeric + categorical)
     assert {"loan_status", "total_pymnt", "recoveries", "last_pymnt_d", "hardship_flag"} <= block
+
+
+def test_train_from_excludes_oldest_loans_from_every_split(spark, lc_cfg):
+    import copy
+    import datetime as dt
+
+    from crp.gold import assign_split
+
+    cfg = copy.deepcopy(lc_cfg)
+    cfg["split"] = {
+        "method": "time",
+        "time_column": "issue_date",
+        "train_from": "2013-01-01",
+        "train_before": "2015-01-01",
+        "valid_before": "2016-01-01",
+        "drop_from": "2017-01-01",
+    }
+    dates = [
+        dt.date(2011, 6, 1),
+        dt.date(2013, 1, 1),
+        dt.date(2014, 12, 1),
+        dt.date(2015, 5, 1),
+        dt.date(2016, 5, 1),
+        dt.date(2017, 3, 1),
+    ]
+    df = spark.createDataFrame([(d,) for d in dates], "issue_date date")
+    got = {r["issue_date"]: r["split"] for r in assign_split(df, cfg).collect()}
+    assert [got[d] for d in dates] == ["excluded_early", "train", "train", "valid", "test", "unmatured"]

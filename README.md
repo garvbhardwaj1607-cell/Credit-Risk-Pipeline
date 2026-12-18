@@ -76,7 +76,7 @@ no feature above the 0.25 alert line. The splits are random, so these "warn" fla
 The only Lending Club data run so far is the **first 100,000 lines of the file**, which turned out to
 cover only Oct-Dec 2015. Everything below proves the pipeline works on the real schema; it is **not** a
 valid out-of-time evaluation (the sample config trains on October, validates on November, tests on
-December, with immature outcomes). Results on the full file are listed under "Pending" below.
+December, with immature outcomes). The full-file results are in the next section.
 
 | Check | Result |
 |---|---|
@@ -101,8 +101,58 @@ The baseline won here. That says little: XGBoost trained on ~16k loans with sett
 the test month's outcomes are immature. A test AUC around 0.73 without Lending Club's own grade and rate is
 plausible for application-time features; a leaked model would score far higher.
 
-**Pending:** the full 2.26M-row run (`configs/lending_club.yaml`, train 2007-2014 / validate 2015 / test
-2016). Fill in the table here after running it.
+### Lending Club: full run (2.26M rows, out-of-time split)
+
+Run on a laptop under WSL2 (11 GB RAM, `SPARK_DRIVER_MEMORY=5g`), Spark local mode, `configs/lending_club.yaml`.
+Train = loans issued 2007-2014, validation = 2015, test = 2016. Loans issued from 2017 on are excluded from
+fitting and evaluation (right-censored). Lending Club's own grade, rate and installment are **not** features.
+
+| Stage | Result | Time |
+|---|---|---|
+| bronze | file ingested | 128.3 s |
+| silver | 1,348,095 resolved loans, 912,569 unresolved (open) loans, 37 rejected rows (sum = 2,260,701) | 66.9 s |
+| quality | 71 of 73 checks passed | 3.8 s |
+| gold | train 453,805 / valid 375,546 / test 293,105 / unmatured 225,639 | 11.7 s |
+| train | logistic regression + XGBoost on Spark, calibration | 107.0 s |
+| score | 1,348,095 rows | 12.8 s |
+| drift | 3 periods x 114 features | 57.8 s |
+
+| Model | Valid AUC | Valid KS | Test AUC | Test Gini | Test KS | Test PR-AUC |
+|---|---|---|---|---|---|---|
+| Logistic regression | 0.727 | 0.329 | 0.704 | 0.408 | 0.295 | 0.408 |
+| **XGBoost on Spark (champion)** | **0.736** | **0.343** | **0.714** | **0.428** | **0.306** | **0.427** |
+
+Calibration on the 2016 test set (Platt fitted on 2015 validation only):
+
+| Model | Brier raw | Brier calibrated | ECE raw | ECE calibrated |
+|---|---|---|---|---|
+| Logistic regression | 0.166 | 0.164 | 0.061 | 0.041 |
+| XGBoost | 0.207 | 0.161 | 0.209 | 0.040 |
+
+How to read this:
+- Test AUC is lower than validation AUC for both models, the expected cost of predicting a later year. An AUC
+  around 0.71 without Lending Club's own grade and rate is in the plausible range; a leaked model would score far
+  higher.
+- XGBoost's raw probabilities are badly inflated (ECE 0.21, from `scale_pos_weight`); Platt scaling fixes most
+  of it without changing the ranking.
+- The edge of XGBoost over logistic regression is about 1 AUC point. That is real on 293k test loans but small.
+- **Drift report and its cause (confirmed):** score PSI is tiny (0.001 to 0.010), but 60-63 of 114 features
+  exceed the 0.25 alert threshold against the 2007-2014 train period, with PSI up to about 1.2. Six fields
+  checked (`num_bc_tl`, `num_tl_op_past_12m`, `total_il_high_credit_limit`, `mo_sin_old_rev_tl_op`,
+  `tot_coll_amt`, `num_rev_accts`) are 100% missing for loans issued 2007-2011, about 52% missing in 2012, and
+  essentially 0% missing from 2013 on. So roughly 15% of training loans have them empty while no validation or
+  test loan does, and the PSI null bin picks that up. It is a real change in data availability, not the model
+  breaking; the drift monitor did its job by finding it.
+- **What it means for the model:** the `__missing` flags let XGBoost treat 2007-2011 loans as a separate group.
+  Validation and test rows never have those flags set, so the flags cannot leak the test era, but old vintages
+  with imputed values add noise to training. `configs/lending_club_2013.yaml` retrains with
+  `train_from: 2013-01-01` (same validation and test years) as an ablation; its results are not in this
+  table yet.
+- **Quality checks:** the 2 failures are both warn-level range checks: `annual_inc` above 10,000,000 (1 loan,
+  10,999,200) and `dti` outside -1..100 (533 loans, of which 38 have the value 999). They are reported, not
+  removed.
+- **Rejected rows:** 37 = 33 non-loan footer/header rows plus 4 real 2007-era loans (ids 79967, 79924, 79893,
+  71623) whose annual income is missing, a required field, so they go to `silver_rejects` instead of modelling.
 
 ## Scale benchmark (synthetic, throughput only)
 
@@ -193,7 +243,7 @@ docker build -t credit-risk . && docker run --rm credit-risk
 
 ## Known limitations
 
-- The full Lending Club run has not been executed yet; only a 100k-row sample has (see above).
+- Lending Club feature drift against the 2007-2014 train period is large because several fields were not collected before 2013 (see above); the 2013-onward ablation is the check on whether it matters for AUC.
 - Spark runs in local mode. Cluster deployment (YARN/K8s/Databricks) is untested.
 - Parquet, not Delta/Iceberg: no ACID merges or time travel yet.
 - The Dockerfile has never been built or run.

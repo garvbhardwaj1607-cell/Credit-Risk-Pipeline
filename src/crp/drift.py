@@ -121,7 +121,9 @@ def run_drift(spark: SparkSession, cfg: dict[str, Any]) -> dict[str, Any]:
     gold = spark.read.parquet(layer_path(cfg, "gold"))
     scores = spark.read.parquet(layer_path(cfg, "scores")).select("split", "p_default")
     ref, ref_scores = gold.filter(F.col("split") == "train"), scores.filter(F.col("split") == "train")
-    periods = sorted(r["split"] for r in gold.select("split").distinct().collect() if r["split"] != "train")
+    periods = sorted(
+        r["split"] for r in gold.select("split").distinct().collect() if r["split"] not in ("train", "excluded_early")
+    )
 
     report: dict[str, Any] = {
         "reference": "train",
