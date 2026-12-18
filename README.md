@@ -1,5 +1,7 @@
 # Credit Risk Pipeline: Spark lakehouse, data quality gates, XGBoost on Spark, Airflow
 
+![CI](https://github.com/garvbhardwaj1607-cell/Credit-Risk-Pipeline/actions/workflows/ci.yml/badge.svg)
+
 A batch ML pipeline that predicts loan default. It is built the way current data/ML-engineering
 listings describe the job: Spark, a medallion lakehouse, orchestration, data-quality enforcement,
 experiment tracking, reproducible containers, tests and CI.
@@ -143,11 +145,27 @@ How to read this:
   essentially 0% missing from 2013 on. So roughly 15% of training loans have them empty while no validation or
   test loan does, and the PSI null bin picks that up. It is a real change in data availability, not the model
   breaking; the drift monitor did its job by finding it.
-- **What it means for the model:** the `__missing` flags let XGBoost treat 2007-2011 loans as a separate group.
-  Validation and test rows never have those flags set, so the flags cannot leak the test era, but old vintages
-  with imputed values add noise to training. `configs/lending_club_2013.yaml` retrains with
-  `train_from: 2013-01-01` (same validation and test years) as an ablation; its results are not in this
-  table yet.
+- **Ablation: does it matter?** `configs/lending_club_2013.yaml` retrains with `train_from: 2013-01-01` (95,898
+  loans from 2007-2012 dropped; train = 357,907; same validation and test years):
+
+| | Full train 2007-2014 | Train 2013-2014 only |
+|---|---|---|
+| XGBoost valid AUC | 0.7364 | 0.7359 |
+| XGBoost test AUC / KS | 0.7138 / 0.3061 | 0.7138 / 0.3074 |
+| Logistic regression test AUC | 0.7040 | 0.7046 |
+| XGBoost Brier raw / calibrated | 0.207 / 0.161 | 0.204 / 0.161 |
+| XGBoost ECE raw / calibrated | 0.209 / 0.040 | 0.202 / 0.040 |
+| Features in drift alert (test / valid) | 63 / 63 | 1 / 0 |
+| Max feature PSI (test) | 1.22 | 0.52 |
+
+  Dropping the early years does not change accuracy or calibration (test AUC differs by about 0.00004), so the
+  `__missing` flags are not what drives the result. It removes nearly all drift alerts, which confirms the
+  cause. The full 2007-2014 run stays the headline because it uses more data for the same accuracy.
+- **What drift remains:** in the 2013 ablation one test feature is still in alert, `initial_list_status`
+  (PSI 0.52), and 2017-2018 loans also show `application_type` (0.61), `revol_util`, `bc_util` and
+  `percent_bc_gt_75` (about 0.27). These look like Lending Club's product and borrower mix changing over time
+  (loan listing type, joint applications, credit utilisation); that reading is plausible but not checked
+  against Lending Club documentation. Score PSI stays below 0.01 in every period.
 - **Quality checks:** the 2 failures are both warn-level range checks: `annual_inc` above 10,000,000 (1 loan,
   10,999,200) and `dti` outside -1..100 (533 loans, of which 38 have the value 999). They are reported, not
   removed.
@@ -243,7 +261,7 @@ docker build -t credit-risk . && docker run --rm credit-risk
 
 ## Known limitations
 
-- Lending Club feature drift against the 2007-2014 train period is large because several fields were not collected before 2013 (see above); the 2013-onward ablation is the check on whether it matters for AUC.
+- Lending Club feature drift against the 2007-2014 train period is large because several fields were not collected before 2013 (see above); the 2013-onward ablation shows it does not change AUC.
 - Spark runs in local mode. Cluster deployment (YARN/K8s/Databricks) is untested.
 - Parquet, not Delta/Iceberg: no ACID merges or time travel yet.
 - The Dockerfile has never been built or run.

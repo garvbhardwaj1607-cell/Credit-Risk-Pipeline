@@ -1,11 +1,9 @@
-# Resume bullets (every number below comes from a run recorded in README.md)
+# Resume bullets (every number comes from a run recorded in README.md)
 
 **Credit Risk Pipeline | PySpark, XGBoost, Airflow, MLflow, Docker, GitHub Actions**
 
-- Built a config-driven PySpark medallion lakehouse (bronze/silver/gold) for loan-default modelling, running unchanged on German Credit and the 151-column Lending Club schema; a blocking data-quality gate (73 single-pass checks) stops the Airflow DAG on bad data.
-- Prevented target leakage by construction: a ~40-column post-origination blocklist that raises at feature selection, a time-based out-of-time split, and exclusion of right-censored and unresolved loans; unit-tested on the real config.
-- Trained logistic-regression and XGBoost-on-Spark models tracked in MLflow with champion selection on validation only; German Credit test AUC 0.797 / KS 0.467 on a 143-row test set.
-- Added Platt calibration (German Credit ECE 0.106 to 0.054) and PSI-based drift monitoring on features and scores with warn/alert thresholds, orchestrated as a 7-task Airflow DAG (verified with `airflow dags test`).
-- Benchmarked ingestion-to-features on 2M synthetic rows (about 105 s across bronze, silver, quality, gold on a 2-core machine); 22 Spark unit tests, ruff, CI workflow.
-
-Add after the full Lending Club run: rows processed, out-of-time test AUC/KS. Do not claim these before then.
+- Built a config-driven PySpark medallion lakehouse (bronze/silver/gold) for loan-default modelling and ran the full 2.26M-row Lending Club file end to end (1.35M resolved loans) in about 6.5 minutes on a laptop in Spark local mode; a blocking data-quality gate (73 single-pass checks) stops the Airflow DAG on bad data.
+- Prevented target leakage by construction: a ~40-column post-origination blocklist that raises at feature selection, an out-of-time split (train 2007-2014, validate 2015, test 2016), and exclusion of right-censored and still-open loans.
+- Trained logistic-regression and XGBoost-on-Spark models tracked in MLflow with champion selection on validation only; out-of-time test AUC 0.714 / KS 0.306 on 293k 2016 loans, without Lending Club's own grade or rate as features.
+- Added Platt calibration (XGBoost ECE 0.209 to 0.040 on test) and PSI drift monitoring; the monitor showed that many fields were not collected before 2013, and an ablation retraining on 2013-2014 only gave the same test AUC (0.7138) while cutting drift alerts from 63 features to 1.
+- Orchestrated as a 7-task Airflow DAG (verified with `airflow dags test`), packaged in Docker (German Credit demo verified with persisted outputs), 24 Spark unit tests, ruff and a green GitHub Actions workflow.
